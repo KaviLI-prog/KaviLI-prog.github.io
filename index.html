@@ -1,0 +1,138 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>LocalMind — Private AI for Pioneers</title>
+<script src="https://sdk.minepi.com/pi-sdk.js"></script>
+<style>
+:root{color-scheme:dark}*{box-sizing:border-box}body{font-family:system-ui,sans-serif;background:#0b1020;color:#e8ecf8;margin:0;padding:18px;max-width:720px;margin:auto;line-height:1.45}
+h1{font-size:30px;margin:8px 0}.sub{color:#9fb0d8}button{background:#6c5ce7;color:#fff;border:0;padding:12px 16px;border-radius:12px;font-size:16px;cursor:pointer;margin:4px 2px}
+button.secondary{background:#26305a}.card{background:#151b33;border:1px solid #26305a;border-radius:16px;padding:16px;margin:14px 0}
+input,textarea,select{width:100%;padding:11px;border-radius:10px;border:1px solid #26305a;background:#0b1020;color:#e8ecf8;margin:6px 0;font-size:16px}
+.row{display:grid;grid-template-columns:1fr 1fr;gap:10px}.score{font-size:52px;font-weight:800;text-align:center}.center{text-align:center}
+.chip{padding:8px 10px;font-size:14px;background:#26305a}pre{white-space:pre-wrap;background:#0b1020;padding:12px;border-radius:10px;overflow:auto}
+.badge{background:#1e7d4f;padding:2px 8px;border-radius:20px;font-size:12px}label{font-size:14px;color:#c7d2f2}
+</style></head><body>
+<div style="text-align:right"><select id="lang" style="width:auto" aria-label="Language" onchange="setLang(this.value)">
+<option value="en">English</option><option value="es">Español</option><option value="pt">Português</option><option value="vi">Tiếng Việt</option><option value="id">Bahasa Indonesia</option><option value="zh">中文</option></select></div>
+<h1>🧠 LocalMind</h1>
+<p class="sub" id="hero">Your private AI companion for Pi: check what AI your phone or node can run, ask your own documents on-device, and do one useful AI task every day. No uploads. No cloud account.</p>
+<div class="card"><h3>🥧 Pi sign-in</h3><p id="authstat" class="sub">Sign in with Pi to save your streak identity and unlock premium packs with Pi.</p>
+<button onclick="piAuth()">Sign in with Pi</button> <button class="secondary" onclick="buyPremium()">Premium pack · 1 Pi</button>
+<p class="sub">Core tools stay free. Premium = extra document slots + advanced prompt packs (Pi payment, server-verified).</p></div>
+
+<div class="card"><h3>📅 Today's Pioneer AI task</h3><p id="dailytxt"></p>
+<button onclick="doDaily()">Do today's task</button> <span id="streak" class="sub"></span></div>
+
+<div class="card"><h3>🔍 AI Readiness check</h3>
+<p class="sub">Tell LocalMind about your phone, computer, or Pi Node. We calculate the private model that actually fits — no guessing, no OOM crashes.</p>
+<div class="row"><label>Device<select id="device"><option value="phone">Phone</option><option value="node" selected>Pi Node / computer</option><option value="laptop">Laptop</option></select></label>
+<label>RAM (GB)<input id="ram" type="number" value="16" min="2" max="256"></label></div>
+<div class="row"><label>GPU VRAM (GB, 0 = none)<input id="vram" type="number" value="8" min="0" max="128"></label>
+<label>Free storage (GB)<input id="disk" type="number" value="40" min="0" max="4000"></label></div>
+<button onclick="check()">Check my AI Readiness</button><div id="out"></div></div>
+
+<div class="card"><h3>📄 Ask your documents — on this device</h3>
+<p class="sub">Paste text below. Search and answers run in your browser; the text is not uploaded.</p>
+<textarea id="doc" rows="5" placeholder="Paste a contract, post, notes…"></textarea>
+<input id="q" placeholder="What does it say about…?">
+<button onclick="askDoc()">Ask privately</button> <button class="secondary" onclick="doc.value='';ans.textContent=''">Delete text</button>
+<pre id="ans">Answers cite the exact passages used.</pre></div>
+
+<div class="card"><h3>✍️ Daily AI studio</h3>
+<div id="chips"></div><textarea id="prompt" rows="3" placeholder="Pick a task, add your text, copy the prompt to your private model…"></textarea>
+<button onclick="copyText(prompt.value,this)">Copy prompt</button>
+<p class="sub">Works with the local model LocalMind recommends for your device. Nothing is sent to a cloud AI.</p></div>
+
+<div class="card"><h3>🔒 Privacy by design</h3><p>Documents and readiness checks stay on your device. Pi sign-in is used only for identity; Pi payments are verified by our server. No other login, no ads in core flow, no external redirects.</p><p><a href="privacy" style="color:#9fb0d8">Privacy Policy</a></p></div>
+
+<script>
+const $=id=>document.getElementById(id);
+const SANDBOX = location.hostname==='localhost'||location.hostname==='127.0.0.1'||new URLSearchParams(location.search).get('sandbox')==='1';
+let piUser=null;
+try{ if(window.Pi) Pi.init({version:"2.0", sandbox:SANDBOX}); }catch(e){}
+async function api(path,body){try{const r=await fetch(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body||{})});return await r.json()}catch(e){return{error:'backend_unavailable'}}}
+function onIncompletePaymentFound(p){ if(p&&p.identifier) api('/api/pi/payments/complete',{paymentId:p.identifier,txid:p.transaction&&p.transaction.txid}); }
+async function piAuth(){
+  if(!window.Pi){$('authstat').textContent='Open LocalMind inside Pi Browser to sign in with Pi. Core tools work here too.';return}
+  try{
+    const auth=await Pi.authenticate(['username','payments'],onIncompletePaymentFound);
+    const v=await api('/api/pi/auth',{accessToken:auth.accessToken});
+    piUser=v.user||auth.user;
+    $('authstat').textContent='Signed in as @'+(piUser.username||'Pioneer')+' ✓';
+  }catch(e){$('authstat').textContent='Pi sign-in was not completed. Core tools remain free.'}
+}
+async function buyPremium(){
+  if(!window.Pi){$('authstat').textContent='Open in Pi Browser to pay with Pi.';return}
+  if(!piUser) await piAuth();
+  try{
+    await Pi.createPayment({amount:1,memo:'LocalMind Premium pack',metadata:{product:'premium-pack-v1'}},{
+      onReadyForServerApproval:id=>api('/api/pi/payments/approve',{paymentId:id}),
+      onReadyForServerCompletion:(id,txid)=>api('/api/pi/payments/complete',{paymentId:id,txid}).then(()=>{$('authstat').textContent='Premium unlocked ✓ Thank you, Pioneer.'}),
+      onCancel:()=>{$('authstat').textContent='Payment cancelled. Core tools remain free.'},
+      onError:e=>{$('authstat').textContent='Payment could not complete. You were not charged for an incomplete payment.'}
+    });
+  }catch(e){$('authstat').textContent='Payment could not start in this browser.'}
+}
+// --- Readiness: same model-fit logic family as LocalMind Node (simplified catalog) ---
+const MODELS=[
+ {name:'Qwen2.5 1.5B',need:1.7,quality:52,speed:95,tag:'qwen2.5:1.5b'},
+ {name:'Llama 3.2 3B',need:2.7,quality:60,speed:88,tag:'llama3.2:3b'},
+ {name:'Qwen2.5 7B',need:5.6,quality:74,speed:72,tag:'qwen2.5:7b'},
+ {name:'Llama 3.1 8B',need:5.8,quality:76,speed:68,tag:'llama3.1:8b'},
+ {name:'Qwen2.5 14B',need:10.2,quality:84,speed:52,tag:'qwen2.5:14b'},
+ {name:'Qwen2.5 32B',need:21.6,quality:90,speed:36,tag:'qwen2.5:32b'}];
+function readiness(ram,vram,disk){
+  const budget=vram>0? vram*0.8 : ram*0.6;
+  const fits=MODELS.filter(m=>m.need<=budget && m.need<=Math.max(disk,0));
+  const best=fits.length?fits[fits.length-1]:MODELS[0];
+  const score=Math.max(5,Math.min(100,Math.round(best.quality*0.55+best.speed*0.20+(vram>0?15:5)+Math.min(10,Math.max(0,budget-best.need)*1.5))));
+  const grade=score>=85?'S':score>=70?'A':score>=55?'B':score>=40?'C':'D';
+  return {budget:Math.round(budget*10)/10,best,score,grade,fits:fits.length};
+}
+function check(){
+  const r=readiness(+$('ram').value||8,+$('vram').value||0,+$('disk').value||0);
+  const share=`My AI Readiness: ${r.score}/100 (Grade ${r.grade}) — my device can run ${r.best.name} privately. Checked with LocalMind on Pi. What's your score? #PiNetwork #PiNext`;
+  window._share=share;
+  $('out').innerHTML=`<div class="center"><div class="score">${r.score}/100</div><b>Grade ${r.grade}</b>
+  <p>Best private model for you: <b>${r.best.name}</b> <span class="badge">${r.fits} models fit</span><br>
+  Safe memory budget: ${r.budget} GB · Setup: <code>ollama pull ${r.best.tag}</code></p>
+  <button onclick="copyText(window._share,this)">📋 Copy my score to share</button></div>`;
+  markActive();
+}
+async function copyText(t,btn){try{await navigator.clipboard.writeText(t);btn.textContent='Copied ✓'}catch(e){btn.textContent='Select & copy manually'}}
+// --- On-device extractive document Q&A (no upload) ---
+function askDoc(){
+  const text=$('doc').value.trim(), q=$('q').value.trim();
+  if(!text||!q){$('ans').textContent='Paste document text and ask a question first.';return}
+  const terms=[...new Set(q.toLowerCase().match(/[a-z0-9\u4e00-\u9fff]{2,}/g)||[])];
+  const chunks=text.split(/\n\s*\n|(?<=[.!?。！？])\s+/).map(s=>s.trim()).filter(s=>s.length>20);
+  const scored=chunks.map((c,i)=>({c,i,s:terms.reduce((a,t)=>a+(c.toLowerCase().includes(t)?1:0),0)}))
+    .filter(x=>x.s>0).sort((a,b)=>b.s-a.s).slice(0,3);
+  $('ans').textContent=scored.length? scored.map((x,j)=>`[${j+1}] ${x.c}`).join('\n\n')+'\n\n(Extractive answer from your text, computed on-device.)'
+    : 'No passage matches those words. Try words that appear in the document.';
+  markActive();
+}
+// --- Daily task + streak (local only) ---
+const TASKS=[['Translate one message','Translate to Spanish: '],['Summarize one document','Summarize in 3 bullets: '],
+['Draft one reply','Draft a polite reply: '],['Explain one thing simply','Explain simply: '],
+['Ask your documents','What does the document say about '],['Plan tomorrow in 5 lines','Make a 5-line plan for: '],
+['Share your AI Readiness score','']];
+function todayTask(){const d=new Date().toISOString().slice(0,10);let h=0;for(const c of d)h=(h*31+c.charCodeAt(0))>>>0;return TASKS[h%TASKS.length]}
+function dates(){try{return JSON.parse(localStorage.getItem('lm-dates')||'[]')}catch(e){return[]}}
+function streak(){const s=new Set(dates());let n=0;const d=new Date();
+  if(!s.has(d.toISOString().slice(0,10)))d.setDate(d.getDate()-1);
+  while(s.has(d.toISOString().slice(0,10))){n++;d.setDate(d.getDate()-1)}return n}
+function renderDaily(){const t=todayTask();$('dailytxt').innerHTML=`<b>${t[0]}</b> — one useful private-AI task, every day.`;
+  const n=streak();$('streak').textContent=n?`🔥 ${n}-day streak`:'Start your streak today.'}
+function markActive(){const d=new Date().toISOString().slice(0,10);const a=dates();if(!a.includes(d)){a.push(d);localStorage.setItem('lm-dates',JSON.stringify(a.slice(-366)))}renderDaily()}
+function doDaily(){markActive();const t=todayTask();if(t[1]){$('prompt').value=t[1];$('prompt').focus()}else check()}
+$('chips').innerHTML=TASKS.slice(0,6).map(t=>`<button class="chip" onclick="prompt.value='${t[1]}';prompt.focus()">${t[0]}</button>`).join('');
+const I18N={en:"Your private AI companion for Pi: check what AI your phone or node can run, ask your own documents on-device, and do one useful AI task every day. No uploads. No cloud account.",
+es:"Tu IA privada en Pi: descubre qué IA puede ejecutar tu teléfono o nodo, pregunta a tus documentos en el dispositivo y haz una tarea útil cada día. Sin subidas. Sin cuenta en la nube.",
+pt:"Sua IA privada no Pi: descubra qual IA seu telefone ou nó pode executar, pergunte aos seus documentos no dispositivo e faça uma tarefa útil por dia. Sem uploads. Sem conta na nuvem.",
+vi:"AI riêng tư của bạn trên Pi: kiểm tra điện thoại hoặc node chạy được AI nào, hỏi tài liệu ngay trên thiết bị, mỗi ngày một việc hữu ích. Không tải lên. Không tài khoản đám mây.",
+id:"AI pribadi Anda di Pi: cek AI apa yang bisa dijalankan ponsel atau node Anda, tanya dokumen di perangkat, satu tugas berguna setiap hari. Tanpa unggahan. Tanpa akun cloud.",
+zh:"你的 Pi 私人 AI：测手机/节点能跑什么 AI、文档在本机问答、每天一个有用任务。不上传、无云账号。"};
+function setLang(l){$('hero').textContent=I18N[l]||I18N.en;document.documentElement.lang=l;try{localStorage.setItem('lm-lang',l)}catch(e){}}
+try{const l=localStorage.getItem('lm-lang');if(l){$('lang').value=l;setLang(l)}}catch(e){}
+renderDaily();
+</script></body></html>
