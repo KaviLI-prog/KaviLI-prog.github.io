@@ -49,7 +49,8 @@ const $=id=>document.getElementById(id);
 const SANDBOX = location.hostname==='localhost'||location.hostname==='127.0.0.1'||new URLSearchParams(location.search).get('sandbox')==='1';
 let piUser=null;
 try{ if(window.Pi) Pi.init({version:"2.0", sandbox:SANDBOX}); }catch(e){}
-async function api(path,body){try{const r=await fetch(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body||{})});return await r.json()}catch(e){return{error:'backend_unavailable'}}}
+const API_BASE=location.hostname.endsWith('github.io')?'https://localmind-pi-backend.netlify.app':'';
+async function api(path,body){try{const r=await fetch(API_BASE+path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body||{})});return await r.json()}catch(e){return{error:'backend_unavailable'}}}
 function onIncompletePaymentFound(p){ if(p&&p.identifier) api('/api/pi/payments/complete',{paymentId:p.identifier,txid:p.transaction&&p.transaction.txid}); }
 async function piAuth(){
   if(!window.Pi){$('authstat').textContent='Open LocalMind inside Pi Browser to sign in with Pi. Core tools work here too.';return}
